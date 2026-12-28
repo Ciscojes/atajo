@@ -1,5 +1,5 @@
-const CACHE_NAME = "atajo-shell-v6";
-const SHELL = ["./", "./index.html", "./styles.css?v=6", "./app.js?v=6", "./config.js", "./favicon.svg?v=6", "./manifest.webmanifest?v=6"];
+const CACHE_NAME = "atajo-shell-v7";
+const SHELL = ["./", "./index.html", "./styles.css?v=7", "./app.js?v=7", "./config.js", "./favicon.svg?v=7", "./manifest.webmanifest?v=7"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: "reload" })))));

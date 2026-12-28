@@ -22,13 +22,15 @@ test("permite buscar y administrar accesos en la vista previa", async ({ page })
   await page.getByRole("button", { name: "Guardar acceso" }).click();
   await expect(page.getByRole("link", { name: /MDN/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "Editar acceso: MDN" }).click();
+  await page.getByRole("button", { name: "Opciones de MDN" }).click();
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByRole("dialog").getByLabel("Nombre").fill("MDN Web Docs");
   await page.getByRole("button", { name: "Guardar acceso" }).click();
   await expect(page.getByRole("link", { name: /MDN Web Docs/ })).toBeVisible();
 
   await page.getByRole("button", { name: /Marcar como favorito: MDN Web Docs/ }).click();
-  await page.getByRole("button", { name: "Editar acceso: MDN Web Docs" }).click();
+  await page.getByRole("button", { name: "Opciones de MDN Web Docs" }).click();
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Eliminar" }).click();
   await expect(page.getByRole("link", { name: /MDN Web Docs/ })).toHaveCount(0);
@@ -105,4 +107,72 @@ test("no produce desplazamiento horizontal en móvil", async ({ page }) => {
   await page.goto("/?preview");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   expect(overflow).toBe(false);
+});
+
+test("entra y sale de la demo desde el inicio", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Probar sin cuenta" }).click();
+  await expect(page.locator(".link-card")).toHaveCount(6);
+  await page.getByRole("link", { name: "Salir de la demo" }).click();
+  await expect(page.getByRole("heading", { name: "Accede a tu cuenta" })).toBeVisible();
+});
+
+test("busca en otras categorías sin perder la consulta", async ({ page }) => {
+  await page.goto("/?preview");
+  await page.getByRole("button", { name: /Trabajo/ }).click();
+  await page.getByLabel("Buscar accesos").fill("GitHub");
+  await page.getByRole("button", { name: "Buscar en todas las categorías" }).click();
+  await expect(page.getByLabel("Buscar accesos")).toHaveValue("GitHub");
+  await expect(page.locator(".link-card")).toHaveCount(1);
+  await expect(page.locator(".link-card h3")).toHaveText("GitHub");
+});
+
+test("recuerda vista y favoritos plegados sin guardar datos de prueba", async ({ page }) => {
+  await page.goto("/?preview");
+  await page.locator("#favorites-toggle").click();
+  for (const view of ["compact", "grid", "list"]) {
+    await page.locator('button[data-view="' + view + '"]').click();
+    await expect(page.locator("#links-grid")).toHaveAttribute("data-view", view);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.reload();
+  await expect(page.locator("#favorites-grid")).toBeHidden();
+  await expect(page.locator("#links-grid")).toHaveAttribute("data-view", "list");
+  await page.locator("#favorites-toggle").click();
+  await expect(page.locator("#favorites-grid")).toBeVisible();
+});
+
+test("copia un enlace y pide confirmación al eliminar", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async url => { window.copied = url; } } });
+  });
+  await page.goto("/?preview");
+  const options = page.getByRole("button", { name: "Opciones de Gmail" });
+  await options.click();
+  await page.getByRole("button", { name: "Copiar enlace" }).click();
+  expect(await page.evaluate(() => window.copied)).toBe("https://mail.google.com");
+  await options.click();
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("button", { name: "Eliminar" }).click();
+  await expect(options).toBeVisible();
+  await options.click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Eliminar" }).click();
+  await expect(options).toHaveCount(0);
+  await page.reload();
+  await expect(options).toBeVisible();
+});
+
+test("ordena arrastrando en escritorio o con flechas en la lista móvil", async ({ page }, testInfo) => {
+  if (testInfo.project.name === "mobile") {
+    await page.goto("/?preview");
+    await page.locator('button[data-view="list"]').click();
+    await page.getByRole("button", { name: "Mover Spotify hacia arriba" }).click();
+    await expect(page.locator(".link-card").nth(4).locator("h3")).toHaveText("Spotify");
+    return;
+  }
+  await page.goto("/?preview");
+  const cards = page.locator(".link-card");
+  await cards.first().locator(".drag-handle").dragTo(cards.nth(2));
+  await expect(cards.nth(2).locator("h3")).toHaveText("Gmail");
 });

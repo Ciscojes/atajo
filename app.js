@@ -20,6 +20,123 @@ const views = {
   dashboard: $("#dashboard-view"),
 };
 
+function createIcon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.classList.add("icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+
+function readPreference(key) {
+  try { return localStorage.getItem("atajo-" + key); } catch { return null; }
+}
+
+function savePreference(key, value) {
+  try { localStorage.setItem("atajo-" + key, value); } catch { /* Solo para esta sesión. */ }
+}
+
+function setView(value) {
+  const view = ["grid", "compact", "list"].includes(value) ? value : "grid";
+  $("#links-grid").dataset.view = view;
+  document.querySelectorAll("[data-view][type=button]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  });
+  savePreference("view", view);
+}
+
+function expandFavorites(expanded) {
+  $("#favorites-toggle").setAttribute("aria-expanded", String(expanded));
+  $("#favorites-grid").classList.toggle("hidden", !expanded);
+  savePreference("favorites", expanded ? "open" : "closed");
+}
+
+let activeOptionsButton = null;
+
+function placeOptions(trigger) {
+  const panel = $("#link-options");
+  const rect = trigger.getBoundingClientRect();
+  panel.style.left = Math.max(8, Math.min(innerWidth - 8, rect.right) - panel.offsetWidth) + "px";
+  const upper = rect.top - panel.offsetHeight - 6;
+  panel.style.top = (rect.bottom + 6 + panel.offsetHeight > innerHeight && upper >= 8 ? upper : rect.bottom + 6) + "px";
+}
+
+async function copyLink(url) {
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast("Enlace copiado");
+  } catch {
+    window.prompt("Copia este enlace", url);
+  }
+}
+
+function optionsButton(link) {
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "card-action options";
+  trigger.title = "Más opciones";
+  trigger.setAttribute("aria-label", "Opciones de " + link.name);
+  const panel = $("#link-options");
+  trigger.popoverTargetElement = panel;
+  trigger.addEventListener("click", event => {
+    event.preventDefault();
+    if (panel.matches(":popover-open")) {
+      panel.hidePopover();
+      return;
+    }
+    panel.showPopover({ source: trigger });
+    activeOptionsButton = trigger;
+    placeOptions(trigger);
+    const action = callback => () => {
+      panel.hidePopover();
+      trigger.focus({ preventScroll: true });
+      callback();
+    };
+    $("#option-edit").onclick = action(() => openLinkDialog(link));
+    $("#option-copy").onclick = action(() => copyLink(link.url));
+    $("#option-delete").onclick = action(() => deleteLink(link.id));
+    $("#option-edit").focus({ preventScroll: true });
+  });
+  trigger.append(createIcon("Ellipsis"));
+  return trigger;
+}
+
+function bindDisplayControls() {
+  setView(readPreference("view"));
+  expandFavorites(readPreference("favorites") !== "closed");
+  document.querySelectorAll(".view-switch button").forEach(button => {
+    button.addEventListener("click", () => setView(button.dataset.view));
+  });
+  $("#favorites-toggle").addEventListener("click", () => {
+    expandFavorites($("#favorites-toggle").getAttribute("aria-expanded") !== "true");
+  });
+  $("#search-all").addEventListener("click", () => {
+    state.category = "Todos";
+    render();
+    $("#search-input").focus();
+  });
+  const closeOptions = () => {
+    const panel = $("#link-options");
+    if (panel.matches(":popover-open")) panel.hidePopover();
+  };
+  window.addEventListener("resize", closeOptions);
+  window.addEventListener("scroll", () => {
+    if (!activeOptionsButton || !$("#link-options").matches(":popover-open")) return;
+    const rect = activeOptionsButton.getBoundingClientRect();
+    if (rect.bottom <= $(".topbar").offsetHeight || rect.top >= innerHeight) closeOptions();
+    else placeOptions(activeOptionsButton);
+  }, { passive: true });
+  $("#link-options").addEventListener("toggle", event => {
+    if (event.newState === "closed") activeOptionsButton = null;
+  });
+  $("#link-options").addEventListener("focusout", event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeOptions();
+  });
+}
+
 function showView(name) {
   Object.entries(views).forEach(([key, element]) => element.classList.toggle("hidden", key !== name));
 }
@@ -53,8 +170,8 @@ function showToast(message) {
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  localStorage.setItem("atajo-theme", theme);
-  $("#theme-toggle").textContent = theme === "dark" ? "☼" : "☾";
+  savePreference("theme", theme);
+  $("#theme-toggle").replaceChildren(createIcon(theme === "dark" ? "Sun" : "Moon"));
 }
 
 function setAuthMode(mode) {
@@ -189,7 +306,7 @@ function categories() {
     const category = link.category || "Sin categoría";
     result[category] = (result[category] || 0) + 1;
     return result;
-  }, {});
+  }, Object.create(null));
   return [
     ["Todos", state.links.length],
     ["Favoritos", state.links.filter((link) => link.is_favorite).length],
@@ -203,7 +320,13 @@ function renderCategories() {
   nav.replaceChildren();
   options.replaceChildren();
 
-  categories().forEach(([name, count]) => {
+  categories().forEach(([name, count], index) => {
+    if (index === 2) {
+      const heading = document.createElement("h2");
+      heading.className = "eyebrow";
+      heading.textContent = "Categorías";
+      nav.append(heading);
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.className = `category-button${state.category === name ? " active" : ""}`;
@@ -214,10 +337,14 @@ function renderCategories() {
     const number = document.createElement("span");
     number.className = "category-count";
     number.textContent = count;
-    button.append(label, number);
+    if (index < 2) number.id = index === 0 ? "total-stat" : "favorite-stat";
+    button.append(createIcon(["Layers", "Star"][index] || "Folder"), label, number);
     button.addEventListener("click", () => {
       state.category = name;
       render();
+      const current = $("#category-list [aria-current]");
+      current.focus({ preventScroll: true });
+      current.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
     nav.append(button);
   });
@@ -229,12 +356,12 @@ function renderCategories() {
   });
 }
 
-function filteredLinks() {
+function filteredLinks(category = state.category) {
   const query = state.query.toLocaleLowerCase("es");
   return state.links.filter((link) => {
     const matchesCategory =
-      state.category === "Todos" ||
-      (state.category === "Favoritos" ? link.is_favorite : (link.category || "Sin categoría") === state.category);
+      category === "Todos" ||
+      (category === "Favoritos" ? link.is_favorite : (link.category || "Sin categoría") === category);
     const matchesQuery = !query || [link.name, link.url, link.category].some((value) => value?.toLocaleLowerCase("es").includes(query));
     return matchesCategory && matchesQuery;
   });
@@ -249,6 +376,11 @@ function safeUrl(value) {
   }
 }
 
+const demoLogos = new Map([
+  ["mail.google.com", "Gmail"], ["github.com", "Github"], ["youtube.com", "Youtube"],
+  ["chatgpt.com", "Openai"], ["drive.google.com", "Googledrive"], ["open.spotify.com", "Spotify"],
+]);
+
 function makeSiteIcon(link, className = "site-icon") {
   const icon = document.createElement("span");
   icon.className = className;
@@ -258,6 +390,14 @@ function makeSiteIcon(link, className = "site-icon") {
   fallback.textContent = link.name.trim().charAt(0).toUpperCase() || "↗";
   icon.append(fallback);
   const url = safeUrl(link.url);
+  if (previewMode) {
+    const logo = demoLogos.get(url?.hostname);
+    if (logo) {
+      icon.replaceChildren(createIcon(logo));
+      icon.dataset.logo = logo;
+    }
+    return icon;
+  }
   if (url) {
     const image = document.createElement("img");
     image.src = `${url.origin}/favicon.ico`;
@@ -312,10 +452,12 @@ async function moveLink(link, direction) {
   if (currentIndex < 0 || nextIndex < 0 || nextIndex >= state.links.length) return;
   [state.links[currentIndex], state.links[nextIndex]] = [state.links[nextIndex], state.links[currentIndex]];
   await persistOrder();
+  const card = $("#links-grid").children[nextIndex];
+  card?.querySelector(".drag-handle")?.focus();
 }
 
 async function dropLink(sourceId, targetId, placeAfter) {
-  if (!sourceId || sourceId === targetId || reordering) return;
+  if (!canReorder() || !sourceId || sourceId === targetId || reordering) return;
   const sourceIndex = state.links.findIndex(({ id }) => id === sourceId);
   if (sourceIndex < 0) return;
   const [moved] = state.links.splice(sourceIndex, 1);
@@ -337,7 +479,7 @@ function makeLinkCard(link) {
     const dragHandle = document.createElement("button");
     dragHandle.type = "button";
     dragHandle.className = "card-action drag-handle";
-    dragHandle.textContent = "↕";
+    dragHandle.append(createIcon("GripVertical"));
     dragHandle.title = "Arrastrar para ordenar";
     dragHandle.setAttribute("aria-label", `Ordenar acceso: ${link.name}. Usa las flechas arriba y abajo.`);
     dragHandle.draggable = true;
@@ -360,7 +502,7 @@ function makeLinkCard(link) {
     const moveUp = document.createElement("button");
     moveUp.type = "button";
     moveUp.className = "card-action move-action";
-    moveUp.textContent = "↑";
+    moveUp.append(createIcon("ArrowUp"));
     moveUp.title = "Mover hacia arriba";
     moveUp.disabled = state.links.findIndex(({ id }) => id === link.id) === 0;
     moveUp.setAttribute("aria-label", `Mover ${link.name} hacia arriba`);
@@ -368,7 +510,7 @@ function makeLinkCard(link) {
     const moveDown = document.createElement("button");
     moveDown.type = "button";
     moveDown.className = "card-action move-action";
-    moveDown.textContent = "↓";
+    moveDown.append(createIcon("ArrowDown"));
     moveDown.title = "Mover hacia abajo";
     moveDown.disabled = state.links.findIndex(({ id }) => id === link.id) === state.links.length - 1;
     moveDown.setAttribute("aria-label", `Mover ${link.name} hacia abajo`);
@@ -385,25 +527,21 @@ function makeLinkCard(link) {
     });
     card.addEventListener("drop", (event) => {
       event.preventDefault();
-      const placeAfter = event.clientY > card.getBoundingClientRect().top + card.offsetHeight / 2;
-      dropLink(draggedLinkId || event.dataTransfer.getData("text/plain"), link.id, placeAfter);
+      const source = draggedLinkId;
+      draggedLinkId = null;
+      const from = state.links.findIndex(item => item.id === source);
+      const to = state.links.findIndex(item => item.id === link.id);
+      dropLink(source, link.id, from < to);
     });
   }
   const favorite = document.createElement("button");
   favorite.type = "button";
   favorite.className = `card-action${link.is_favorite ? " favorite" : ""}`;
-  favorite.textContent = link.is_favorite ? "★" : "☆";
+  favorite.append(createIcon("Star"));
   favorite.title = link.is_favorite ? "Quitar de favoritos" : "Marcar como favorito";
   favorite.setAttribute("aria-label", `${favorite.title}: ${link.name}`);
   favorite.addEventListener("click", () => toggleFavorite(link));
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "card-action";
-  edit.textContent = "•••";
-  edit.title = "Editar acceso";
-  edit.setAttribute("aria-label", `Editar acceso: ${link.name}`);
-  edit.addEventListener("click", () => openLinkDialog(link));
-  actions.append(favorite, edit);
+  actions.append(favorite, optionsButton(link));
 
   const anchor = document.createElement("a");
   anchor.className = "link-main";
@@ -417,13 +555,17 @@ function makeLinkCard(link) {
   const category = document.createElement("span");
   category.className = "card-category";
   category.textContent = link.category || "Sin categoría";
-  anchor.append(title, domain, category);
-
-  card.append(icon, anchor, actions);
+  const description = document.createElement("div");
+  description.append(title, domain);
+  anchor.append(icon, description, category);
+  card.append(anchor, actions);
   return card;
 }
 
 function render() {
+  const panel = $("#link-options");
+  if (panel.matches(":popover-open")) panel.hidePopover();
+  if (!categories().some(([name]) => name === state.category)) state.category = "Todos";
   renderCategories();
   renderFavorites();
   const links = filteredLinks();
@@ -438,13 +580,19 @@ function render() {
     const filtered = Boolean(state.query || state.category !== "Todos");
     $("#empty-state h3").textContent = filtered ? "Sin resultados" : "Todavía no tienes accesos";
     $("#empty-state p").textContent = filtered ? "Prueba otra búsqueda o categoría." : "Guarda una dirección web para empezar.";
+    const otherMatches = state.query && state.category !== "Todos" ? filteredLinks("Todos").length : 0;
+    $("#search-all").classList.toggle("hidden", !otherMatches);
+    $("#empty-add-button").classList.toggle("hidden", Boolean(otherMatches));
+    if (otherMatches) {
+      $("#empty-state p").textContent = otherMatches === 1
+        ? "Hay un resultado en otra categoría."
+        : `Hay ${otherMatches} resultados en otras categorías.`;
+    }
     $("#empty-add-button").textContent = filtered ? "Añadir acceso" : "Crear mi primer acceso";
   }
-  const customCategories = new Set(state.links.map((link) => link.category || "Sin categoría"));
-  $("#total-stat").textContent = state.links.length;
-  $("#favorite-stat").textContent = state.links.filter((link) => link.is_favorite).length;
-  $("#category-stat").textContent = customCategories.size;
-  $("#sidebar-stat").textContent = `${state.links.length} ${state.links.length === 1 ? "acceso disponible" : "accesos disponibles"}`;
+  $("#sidebar-stat").textContent = previewMode
+    ? "Los cambios de la demo se descartan al recargar."
+    : `${state.links.length} ${state.links.length === 1 ? "acceso disponible" : "accesos disponibles"}`;
 }
 
 function makeFavoriteCard(link) {
@@ -458,12 +606,10 @@ function makeFavoriteCard(link) {
   const copy = document.createElement("span");
   const name = document.createElement("strong");
   name.textContent = link.name;
-  const domain = document.createElement("small");
-  domain.textContent = safeUrl(link.url)?.hostname.replace(/^www\./, "") || link.url;
-  copy.append(name, domain);
+  copy.append(name);
   const arrow = document.createElement("span");
   arrow.className = "favorite-arrow";
-  arrow.textContent = "↗";
+  arrow.append(createIcon("ArrowUpRight"));
   arrow.setAttribute("aria-hidden", "true");
   anchor.append(icon, copy, arrow);
   return anchor;
@@ -662,7 +808,7 @@ function openLinkDialog(link = null) {
   $("#link-id").value = link?.id || "";
   $("#link-name").value = link?.name || "";
   $("#link-url").value = link?.url || "";
-  $("#link-category").value = link?.category || "";
+  $("#link-category").value = link?.category || (isReservedCategory(state.category) ? "" : state.category);
   $("#link-color").value = link?.color || "#7c5cff";
   $("#dialog-title").textContent = link ? "Editar acceso" : "Nuevo acceso";
   $("#delete-link-button").classList.toggle("hidden", !link);
@@ -692,6 +838,11 @@ async function saveLink(event) {
     category,
     color: $("#link-color").value,
   };
+
+  if (!payload.name) {
+    setMessage($("#link-form-message"), "Escribe un nombre para el acceso.");
+    return;
+  }
 
   if (previewMode) {
     if (id) {
@@ -735,8 +886,7 @@ async function toggleFavorite(link) {
   await loadLinks();
 }
 
-async function deleteLink() {
-  const id = $("#link-id").value;
+async function deleteLink(id = $("#link-id").value) {
   if (!id || !confirm("¿Eliminar este acceso? Esta acción no se puede deshacer.")) return;
   if (previewMode) {
     state.links = state.links.filter((link) => link.id !== id);
@@ -746,7 +896,7 @@ async function deleteLink() {
     return;
   }
   const { error } = await db.from("links").delete().eq("id", id);
-  if (error) return setMessage($("#link-form-message"), normalizeError(error));
+  if (error) return $("#link-dialog").open ? setMessage($("#link-form-message"), normalizeError(error)) : showToast(normalizeError(error));
   $("#link-dialog").close();
   showToast("Acceso eliminado");
   await loadLinks();
@@ -759,7 +909,7 @@ function bindEvents() {
   $("#back-to-login-button").addEventListener("click", () => setAuthMode("login"));
   $("#auth-form").addEventListener("submit", handleAuth);
   $("#collection-tools-button").addEventListener("click", openCollectionDialog);
-  $("#sidebar-add-button").addEventListener("click", () => openLinkDialog());
+  bindDisplayControls();
   $("#collection-dialog-close").addEventListener("click", () => $("#collection-dialog").close());
   $("#export-links-button").addEventListener("click", exportLinks);
   $("#import-file").addEventListener("change", importLinks);
@@ -777,7 +927,7 @@ function bindEvents() {
     }
   });
   $("#logout-button").addEventListener("click", () => {
-    if (previewMode) return showToast("El cierre de sesión está desactivado en la vista previa");
+    if (previewMode) return;
     db.auth.signOut();
   });
   $("#add-link-button").addEventListener("click", () => openLinkDialog());
@@ -785,12 +935,13 @@ function bindEvents() {
   $("#dialog-close").addEventListener("click", () => $("#link-dialog").close());
   $("#dialog-cancel").addEventListener("click", () => $("#link-dialog").close());
   $("#link-form").addEventListener("submit", saveLink);
-  $("#delete-link-button").addEventListener("click", deleteLink);
+  $("#delete-link-button").addEventListener("click", () => deleteLink());
   $("#search-input").addEventListener("input", (event) => {
     state.query = event.target.value.trim();
     render();
   });
   document.addEventListener("keydown", (event) => {
+    if ($("#dashboard-view").classList.contains("hidden") || $("dialog[open]")) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       $("#search-input").focus();
@@ -799,9 +950,12 @@ function bindEvents() {
 }
 
 async function init() {
-  applyTheme(localStorage.getItem("atajo-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  applyTheme(readPreference("theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
   if (previewMode) {
     bindEvents();
+    $("#demo-exit").classList.remove("hidden");
+    $("#collection-type").textContent = "Colección de ejemplo";
+    $(".user-menu-wrap").classList.add("hidden");
     setupUser({
       id: "preview-user",
       email: "jesus@ejemplo.com",
@@ -819,6 +973,14 @@ async function init() {
     showView("dashboard");
     render();
     return;
+  }
+  if (configured && !window.supabase) {
+    await new Promise(resolve => {
+      const script = document.createElement("script");
+      script.src = $("#app-script").dataset.authSdk;
+      script.onload = script.onerror = resolve;
+      document.head.append(script);
+    });
   }
   if (!configured || !window.supabase) {
     showView("setup");

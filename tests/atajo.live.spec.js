@@ -54,7 +54,8 @@ test("completa y persiste el flujo principal con Supabase real", async ({ page, 
     await addLink(firstName, "https://example.com/atajo-e2e-a");
     await addLink(secondName, "https://example.com/atajo-e2e-b");
 
-    await page.getByRole("button", { name: `Editar acceso: ${firstName}` }).click();
+    await page.getByRole("button", { name: `Opciones de ${firstName}` }).click();
+    await page.getByRole("button", { name: "Editar", exact: true }).click();
     await page.getByRole("dialog", { name: "Editar acceso" }).getByLabel("Nombre").fill(editedName);
     await page.getByRole("button", { name: "Guardar acceso" }).click();
     await page.getByRole("button", { name: `Marcar como favorito: ${editedName}` }).click();
