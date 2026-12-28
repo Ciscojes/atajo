@@ -16,10 +16,16 @@ test("permite buscar y administrar accesos en la vista previa", async ({ page })
   await page.getByLabel("Buscar accesos").clear();
 
   await page.getByRole("button", { name: /Nuevo acceso/ }).click();
-  await page.getByRole("dialog").getByLabel("Nombre").fill("MDN");
+  const form = page.getByRole("dialog", { name: "Nuevo acceso" });
+  await expect(form.getByLabel("Nombre")).toBeFocused();
+  await form.getByLabel("Nombre").fill("MDN");
   await page.getByLabel("Dirección web").fill("https://developer.mozilla.org");
   await page.getByRole("dialog").getByLabel("Categoría").fill("Desarrollo");
-  await page.getByRole("button", { name: "Guardar acceso" }).click();
+  await expect(form.getByLabel("Nombre")).toHaveValue("MDN");
+  await expect(form.getByLabel("Dirección web")).toHaveValue("https://developer.mozilla.org");
+  await expect(form.getByLabel("Categoría", { exact: true })).toHaveValue("Desarrollo");
+  await form.getByRole("button", { name: "Guardar acceso" }).click();
+  await expect(form).toBeHidden();
   await expect(page.getByRole("link", { name: /MDN/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Opciones de MDN" }).click();

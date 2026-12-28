@@ -814,7 +814,7 @@ function openLinkDialog(link = null) {
   $("#delete-link-button").classList.toggle("hidden", !link);
   setMessage($("#link-form-message"));
   $("#link-dialog").showModal();
-  setTimeout(() => $("#link-name").focus(), 50);
+  $("#link-name").focus({ preventScroll: true });
 }
 
 async function saveLink(event) {
